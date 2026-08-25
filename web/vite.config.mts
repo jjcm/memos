@@ -55,6 +55,12 @@ export default defineConfig({
               name: "leaflet-vendor",
               test: /node_modules[\\/]leaflet([\\/]|$)/,
             },
+            {
+              // Merge every remaining boot-critical module into one chunk so the
+              // first load is not fanned out across dozens of small preloads.
+              name: "initial",
+              tags: ["$initial"],
+            },
           ],
         },
       },
