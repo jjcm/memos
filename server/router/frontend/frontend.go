@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/xml"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -50,6 +51,8 @@ func (s *FrontendService) Serve(_ context.Context, e *echo.Echo) {
 		return false
 	}
 
+	e.Use(precompressedAssetMiddleware(frontendFS))
+
 	// Route to serve the frontend static assets.
 	e.Use(middleware.StaticWithConfig(middleware.StaticConfig{
 		Filesystem: frontendFS,
@@ -58,6 +61,81 @@ func (s *FrontendService) Serve(_ context.Context, e *echo.Echo) {
 
 	e.Use(spaFallbackMiddleware(frontendFS))
 	s.registerRoutes(e)
+}
+
+// precompressedEncodings lists the encodings the build step may have emitted
+// as sibling files, in server preference order.
+var precompressedEncodings = []struct {
+	name      string
+	extension string
+}{
+	{"br", ".br"},
+	{"gzip", ".gz"},
+}
+
+// precompressedAssetMiddleware serves the build-time compressed sibling of a
+// frontend file (for example assets/app.js.br for assets/app.js) when the
+// client accepts that encoding, so large static responses do not go out raw
+// and are not recompressed on every request.
+func precompressedAssetMiddleware(frontendFS fs.FS) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			request := c.Request()
+			if request.Method != http.MethodGet && request.Method != http.MethodHead {
+				return next(c)
+			}
+			requestPath := request.URL.Path
+			if shouldSkipFrontendStatic(requestPath) {
+				return next(c)
+			}
+
+			filePath := strings.TrimPrefix(path.Clean(requestPath), "/")
+			if shouldServeFrontendHTML(requestPath) {
+				filePath = "index.html"
+			}
+			if filePath == "" || filePath == "." {
+				return next(c)
+			}
+
+			acceptedEncodings := request.Header.Get("Accept-Encoding")
+			for _, encoding := range precompressedEncodings {
+				if !acceptsEncoding(acceptedEncodings, encoding.name) {
+					continue
+				}
+				compressed, err := fs.ReadFile(frontendFS, filePath+encoding.extension)
+				if err != nil {
+					continue
+				}
+
+				setFrontendCacheHeaders(c, requestPath)
+				header := c.Response().Header()
+				header.Set(echo.HeaderContentEncoding, encoding.name)
+				header.Add(echo.HeaderVary, echo.HeaderAcceptEncoding)
+				contentType := mime.TypeByExtension(path.Ext(filePath))
+				if contentType == "" {
+					contentType = echo.MIMEOctetStream
+				}
+				return c.Blob(http.StatusOK, contentType, compressed)
+			}
+			return next(c)
+		}
+	}
+}
+
+// acceptsEncoding reports whether the Accept-Encoding header value lists the
+// given encoding without disqualifying it with q=0.
+func acceptsEncoding(headerValue, encoding string) bool {
+	for token := range strings.SplitSeq(headerValue, ",") {
+		name, quality, hasQuality := strings.Cut(strings.TrimSpace(token), ";")
+		if !strings.EqualFold(strings.TrimSpace(name), encoding) {
+			continue
+		}
+		if hasQuality && strings.TrimSpace(quality) == "q=0" {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func spaFallbackMiddleware(frontendFS fs.FS) echo.MiddlewareFunc {
