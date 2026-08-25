@@ -77,7 +77,7 @@ func TestFrontendService_StaticCacheHeaders(t *testing.T) {
 	testStore := teststore.NewTestingStore(ctx, t)
 
 	e := echo.New()
-	NewFrontendService(&profile.Profile{}, testStore).Serve(ctx, e)
+	NewFrontendService(&profile.Profile{}, testStore, nil).Serve(ctx, e)
 
 	tests := []struct {
 		name         string
@@ -128,7 +128,7 @@ func TestFrontendService_MissingAssetDoesNotFallbackToIndex(t *testing.T) {
 	testStore := teststore.NewTestingStore(ctx, t)
 
 	e := echo.New()
-	NewFrontendService(&profile.Profile{}, testStore).Serve(ctx, e)
+	NewFrontendService(&profile.Profile{}, testStore, nil).Serve(ctx, e)
 
 	req := httptest.NewRequest(http.MethodGet, "/assets/missing.js", nil)
 	rec := httptest.NewRecorder()
@@ -142,7 +142,7 @@ func TestFrontendService_SkipsDynamicRoutes(t *testing.T) {
 	testStore := teststore.NewTestingStore(ctx, t)
 
 	e := echo.New()
-	NewFrontendService(&profile.Profile{}, testStore).Serve(ctx, e)
+	NewFrontendService(&profile.Profile{}, testStore, nil).Serve(ctx, e)
 	e.GET("/api/test", func(c *echo.Context) error {
 		return c.String(http.StatusOK, "ok")
 	})
@@ -164,7 +164,7 @@ func TestFrontendService_RobotsTXT(t *testing.T) {
 	}
 
 	e := echo.New()
-	NewFrontendService(profile, testStore).Serve(ctx, e)
+	NewFrontendService(profile, testStore, nil).Serve(ctx, e)
 
 	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
 	rec := httptest.NewRecorder()
@@ -207,7 +207,7 @@ func TestFrontendService_SitemapXML(t *testing.T) {
 	require.NoError(t, err)
 
 	e := echo.New()
-	NewFrontendService(profile, testStore).Serve(ctx, e)
+	NewFrontendService(profile, testStore, nil).Serve(ctx, e)
 
 	req := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
 	rec := httptest.NewRecorder()
@@ -226,7 +226,7 @@ func TestFrontendService_SitemapRoutesRequireInstanceURL(t *testing.T) {
 	setFrontendAccessMode(ctx, t, testStore, storepb.InstanceAccessMode_INSTANCE_ACCESS_MODE_PUBLIC)
 
 	e := echo.New()
-	NewFrontendService(&profile.Profile{}, testStore).Serve(ctx, e)
+	NewFrontendService(&profile.Profile{}, testStore, nil).Serve(ctx, e)
 
 	for _, path := range []string{"/robots.txt", "/sitemap.xml"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -243,7 +243,7 @@ func TestFrontendService_SitemapRoutesRequirePublicAccess(t *testing.T) {
 	setFrontendAccessMode(ctx, t, testStore, storepb.InstanceAccessMode_INSTANCE_ACCESS_MODE_PRIVATE)
 
 	e := echo.New()
-	NewFrontendService(&profile.Profile{InstanceURL: "https://private.example.com"}, testStore).Serve(ctx, e)
+	NewFrontendService(&profile.Profile{InstanceURL: "https://private.example.com"}, testStore, nil).Serve(ctx, e)
 
 	for _, path := range []string{"/robots.txt", "/sitemap.xml"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

@@ -2,7 +2,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { clearAccessToken, getAccessToken } from "@/auth-state";
 import { authServiceClient, refreshAccessToken, userServiceClient } from "@/connect";
-import { bootstrapHasSession } from "@/utils/bootstrap";
 import { userKeys } from "@/hooks/useUserQueries";
 import type {
   User,
@@ -10,6 +9,7 @@ import type {
   UserSetting_TagsSetting,
   UserSetting_WebhooksSetting,
 } from "@/types/proto/api/v1/user_service_pb";
+import { bootstrapHasSession } from "@/utils/bootstrap";
 
 interface AuthState {
   currentUser: User | undefined;
