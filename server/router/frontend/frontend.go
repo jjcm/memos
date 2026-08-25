@@ -1,6 +1,8 @@
 package frontend
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"embed"
 	"encoding/xml"
@@ -15,6 +17,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/usememos/memos/internal/profile"
+	"github.com/usememos/memos/server/auth"
 	"github.com/usememos/memos/store"
 )
 
@@ -27,20 +30,27 @@ const (
 	frontendHashedAssetCacheControl = "public, max-age=2592000, immutable"
 )
 
+// BootstrapJSONFunc produces the boot-critical API data inlined into the
+// document, keyed by whether the request carried a session cookie.
+type BootstrapJSONFunc func(ctx context.Context, hasSession bool) ([]byte, error)
+
 type FrontendService struct {
-	Profile *profile.Profile
-	Store   *store.Store
+	Profile   *profile.Profile
+	Store     *store.Store
+	Bootstrap BootstrapJSONFunc
 }
 
-func NewFrontendService(profile *profile.Profile, store *store.Store) *FrontendService {
+func NewFrontendService(profile *profile.Profile, store *store.Store, bootstrap BootstrapJSONFunc) *FrontendService {
 	return &FrontendService{
-		Profile: profile,
-		Store:   store,
+		Profile:   profile,
+		Store:     store,
+		Bootstrap: bootstrap,
 	}
 }
 
 func (s *FrontendService) Serve(_ context.Context, e *echo.Echo) {
 	frontendFS := getFileSystem("dist")
+	e.Use(s.bootstrappedHTMLMiddleware(frontendFS))
 	skipper := func(c *echo.Context) bool {
 		requestPath := c.Request().URL.Path
 		if shouldSkipFrontendStatic(requestPath) {
@@ -61,6 +71,80 @@ func (s *FrontendService) Serve(_ context.Context, e *echo.Echo) {
 
 	e.Use(spaFallbackMiddleware(frontendFS))
 	s.registerRoutes(e)
+}
+
+// bootstrappedHTMLMiddleware serves the SPA document with the boot-critical
+// API data inlined as a script, so the client renders without spending its
+// first network round trips refetching data the server already had when it
+// sent the page. When the payload cannot be built the plain document is served
+// by the downstream static handlers and the client falls back to fetching.
+func (s *FrontendService) bootstrappedHTMLMiddleware(frontendFS fs.FS) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			request := c.Request()
+			if s.Bootstrap == nil || (request.Method != http.MethodGet && request.Method != http.MethodHead) {
+				return next(c)
+			}
+			requestPath := request.URL.Path
+			if shouldSkipFrontendStatic(requestPath) || !shouldServeFrontendHTML(requestPath) {
+				return next(c)
+			}
+
+			hasSession := false
+			if cookie, err := request.Cookie(auth.RefreshTokenCookieName); err == nil && cookie.Value != "" {
+				hasSession = true
+			}
+			payload, err := s.Bootstrap(request.Context(), hasSession)
+			if err != nil {
+				return next(c)
+			}
+			document, err := fs.ReadFile(frontendFS, "index.html")
+			if err != nil {
+				return next(c)
+			}
+			injected := injectBootstrapScript(document, payload)
+			if injected == nil {
+				return next(c)
+			}
+
+			setFrontendCacheHeaders(c, requestPath)
+			header := c.Response().Header()
+			header.Add(echo.HeaderVary, echo.HeaderAcceptEncoding)
+			if acceptsEncoding(request.Header.Get(echo.HeaderAcceptEncoding), "gzip") {
+				var compressed bytes.Buffer
+				writer := gzip.NewWriter(&compressed)
+				if _, err := writer.Write(injected); err == nil && writer.Close() == nil {
+					header.Set(echo.HeaderContentEncoding, "gzip")
+					return c.Blob(http.StatusOK, echo.MIMETextHTMLCharsetUTF8, compressed.Bytes())
+				}
+			}
+			return c.Blob(http.StatusOK, echo.MIMETextHTMLCharsetUTF8, injected)
+		}
+	}
+}
+
+// injectBootstrapScript places the payload on a global read once by the app's
+// boot path, just before the closing head tag. Script-breaking characters in
+// the JSON are escaped so user-influenced setting values cannot terminate the
+// inline script early.
+func injectBootstrapScript(document, payload []byte) []byte {
+	const headClose = "</head>"
+	index := bytes.Index(document, []byte(headClose))
+	if index < 0 {
+		return nil
+	}
+	escaped := bytes.ReplaceAll(payload, []byte("<"), []byte("\\u003c"))
+	escaped = bytes.ReplaceAll(escaped, []byte(">"), []byte("\\u003e"))
+	escaped = bytes.ReplaceAll(escaped, []byte("&"), []byte("\\u0026"))
+
+	var out bytes.Buffer
+	out.Grow(len(document) + len(escaped) + 64)
+	out.Write(document[:index])
+	out.WriteString(`<script>window.__MEMOS_BOOTSTRAP__=`)
+	out.Write(escaped)
+	out.WriteString(`;</script>`)
+	out.Write(document[index:])
+	return out.Bytes()
 }
 
 // precompressedEncodings lists the encodings the build step may have emitted
