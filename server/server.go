@@ -63,13 +63,13 @@ func NewServer(ctx context.Context, profile *profile.Profile, store *store.Store
 		return c.String(http.StatusOK, "Service ready.")
 	})
 
-	// Serve frontend static files.
-	frontend.NewFrontendService(profile, store).Serve(ctx, echoServer)
-
-	rootGroup := echoServer.Group("")
-
 	apiV1Service := apiv1.NewAPIV1Service(s.Secret, profile, store)
 	s.sseHub = apiV1Service.SSEHub
+
+	// Serve frontend static files, with boot-critical API data inlined into the document.
+	frontend.NewFrontendService(profile, store, apiV1Service.GetFrontendBootstrapJSON).Serve(ctx, echoServer)
+
+	rootGroup := echoServer.Group("")
 
 	// Register HTTP file server routes BEFORE gRPC-Gateway to ensure proper range request handling for Safari.
 	// This uses native HTTP serving (http.ServeContent) instead of gRPC for video/audio files.

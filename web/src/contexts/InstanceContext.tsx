@@ -20,6 +20,7 @@ import {
   InstanceSetting_StorageSetting,
   InstanceSetting_StorageSettingSchema,
 } from "@/types/proto/api/v1/instance_service_pb";
+import { takeInstanceBootstrap } from "@/utils/bootstrap";
 import { setManagedAttachmentInstanceUrl } from "@/utils/managed-attachment";
 
 const instanceSettingNamePrefix = "instance/settings/";
@@ -121,6 +122,25 @@ export function InstanceProvider({ children }: { children: ReactNode }) {
 
   const initialize = useCallback(async () => {
     setState((prev) => ({ ...prev, isLoading: true }));
+
+    // Data inlined into the document covers the whole first fetch wave.
+    const bootstrap = takeInstanceBootstrap();
+    if (bootstrap) {
+      setManagedAttachmentInstanceUrl(bootstrap.profile.instanceUrl);
+      for (const setting of bootstrap.settings) {
+        fetchedSettingsRef.current.add(setting.name);
+      }
+      setState((prev) => ({
+        ...prev,
+        profile: bootstrap.profile,
+        settings: bootstrap.settings,
+        isProfileInitialized: true,
+        profileLoaded: true,
+        isInitialized: true,
+        isLoading: false,
+      }));
+      return;
+    }
 
     const profileRequest = instanceServiceClient
       .getInstanceProfile({})

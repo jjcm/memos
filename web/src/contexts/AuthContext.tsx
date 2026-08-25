@@ -9,6 +9,7 @@ import type {
   UserSetting_TagsSetting,
   UserSetting_WebhooksSetting,
 } from "@/types/proto/api/v1/user_service_pb";
+import { bootstrapHasSession } from "@/utils/bootstrap";
 
 interface AuthState {
   currentUser: User | undefined;
@@ -94,6 +95,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // may be empty but a valid HTTP-only refresh token cookie still exists.
     // getAccessToken() returns a cached token or loads from localStorage if valid.
     if (!getAccessToken()) {
+      // The server marks the document with whether a session cookie came with
+      // it; a signed-out visitor can settle immediately instead of spending a
+      // round trip on a refresh that is guaranteed to fail.
+      if (bootstrapHasSession() === false) {
+        setState(UNAUTHENTICATED_STATE);
+        return;
+      }
       try {
         await refreshAccessToken();
       } catch {
