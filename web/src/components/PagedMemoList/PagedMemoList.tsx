@@ -1,5 +1,5 @@
 import { ArrowUpIcon, LoaderCircleIcon } from "lucide-react";
-import { type ReactElement, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MentionResolutionProvider } from "@/components/MemoContent/MentionResolutionContext";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -28,6 +28,10 @@ export const getMemoKey = (memo: Memo) => memo.name;
 // Columns never stretch past this, so 2 columns on a wide monitor stay readable and the
 // grid centers in the leftover space instead of filling it.
 const MAX_COLUMN_WIDTH = 420;
+
+// How many cards the first render paints before the rest of the page fills in;
+// enough to cover a tall viewport in every layout.
+const ABOVE_FOLD_RENDER_COUNT = 8;
 
 const Loader = () => (
   <div className="w-full flex flex-row justify-center items-center py-8">
@@ -196,9 +200,20 @@ const PagedMemoList = (props: Props) => {
 
   const leadingContent = props.renderLeading?.({ useGrid });
 
+  // First render paints only roughly a viewport's worth of cards; the rest of
+  // the fetched page follows in a transition so offscreen cards do not delay
+  // the first contentful cards' paint.
+  const [renderFullList, setRenderFullList] = useState(false);
+  useEffect(() => {
+    if (!isDisplayPending && !renderFullList) {
+      startTransition(() => setRenderFullList(true));
+    }
+  }, [isDisplayPending, renderFullList]);
+
   // A freshly created memo is hoisted to the front; pin it to the top of column one so it
   // appears right under the composer instead of dropping into a random (shortest) column.
-  const displayMemoList = isDisplayPending ? [] : sortedMemoList;
+  const fullMemoList = isDisplayPending ? [] : sortedMemoList;
+  const displayMemoList = renderFullList ? fullMemoList : fullMemoList.slice(0, ABOVE_FOLD_RENDER_COUNT);
   const firstMemo = displayMemoList[0];
   const priorityKey = newMemoName && firstMemo?.name === newMemoName ? getMemoKey(firstMemo) : undefined;
 
