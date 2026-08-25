@@ -15,6 +15,7 @@ import { userKeys } from "@/hooks/useUserQueries";
 import { DEFAULT_LIST_MEMOS_PAGE_SIZE } from "@/lib/constants";
 import type { ListMemosRequest, ListMemosResponse, Memo } from "@/types/proto/api/v1/memo_service_pb";
 import { ListMemoCommentsRequestSchema, ListMemosRequestSchema, MemoSchema } from "@/types/proto/api/v1/memo_service_pb";
+import { takeMatchingBootstrapFeed } from "@/utils/bootstrap";
 
 // Query keys factory for consistent cache management
 export const memoKeys = {
@@ -138,6 +139,13 @@ export function useInfiniteMemos(request: Partial<ListMemosRequest> = {}, option
   return useInfiniteQuery({
     queryKey: memoKeys.list(request),
     queryFn: async ({ pageParam }) => {
+      if (!pageParam) {
+        // The server may have inlined this exact first page into the document.
+        const inlined = takeMatchingBootstrapFeed(request);
+        if (inlined) {
+          return inlined;
+        }
+      }
       const response = await memoServiceClient.listMemos(
         create(ListMemosRequestSchema, {
           ...request,

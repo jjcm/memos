@@ -19,6 +19,19 @@ var bootstrapSettingNames = []string{
 	"instance/settings/MEMO_RELATED",
 }
 
+// anonymousFeedRequest mirrors the request the client's public landing feed
+// issues, so the inlined response can be matched against it and consumed in
+// place of the network call. If the client's request shape drifts, the match
+// fails and the client simply fetches as before.
+func anonymousFeedRequest() *v1pb.ListMemosRequest {
+	return &v1pb.ListMemosRequest{
+		State:    v1pb.State_NORMAL,
+		OrderBy:  "create_time desc",
+		Filter:   `(visibility in ["PUBLIC"])`,
+		PageSize: 16,
+	}
+}
+
 // GetFrontendBootstrapJSON builds the boot-critical API data the SPA otherwise
 // fetches in its first request wave, as a JSON document the frontend decodes
 // with the same protobuf JSON schema the API uses. hasSession tells the client
@@ -67,6 +80,25 @@ func (s *APIV1Service) GetFrontendBootstrapJSON(ctx context.Context, hasSession 
 	} else {
 		buf.WriteString("false")
 	}
+
+	// A signed-out visitor lands on the public feed, whose first page is fully
+	// determined by instance state; inline it so the feed paints without a
+	// fetch. Failure (for example a private instance) just omits the feed.
+	if !hasSession {
+		feedRequest := anonymousFeedRequest()
+		if feedResponse, err := s.ListMemos(ctx, feedRequest); err == nil {
+			requestJSON, requestErr := marshaler.Marshal(feedRequest)
+			responseJSON, responseErr := marshaler.Marshal(feedResponse)
+			if requestErr == nil && responseErr == nil {
+				buf.WriteString(`,"feed":{"request":`)
+				buf.Write(requestJSON)
+				buf.WriteString(`,"response":`)
+				buf.Write(responseJSON)
+				buf.WriteByte('}')
+			}
+		}
+	}
+
 	buf.WriteByte('}')
 	return buf.Bytes(), nil
 }
